@@ -189,6 +189,8 @@ jobs:
           mapfile -t denial_outputs < denial-cache/denial-outputs.txt
           nix run --inputs-from . nixpkgs#cachix -- push teerasak-sheng "${denial_outputs[@]}"
 
+  
+
       - name: Build and compare personal configuration templates
         run: |
           set -euo pipefail
