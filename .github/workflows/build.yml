@@ -60,8 +60,8 @@ jobs:
             experimental-features = nix-command flakes
             keep-env-derivations = true
             keep-outputs = true
-            extra-substituters = https://nixos-sheng.cachix.org https://nix-packages.cachix.org
-            extra-trusted-public-keys = nixos-sheng.cachix.org-1:sZk2C+LKVnPSRyGGprFft8ZFXUF07Hr/XiQFOyOp+yY= nix-packages.cachix.org-1:Mx8MBa+WI8CVVfbGr2MArBvR6ZYkiuoRjmuwMR5nkAk=
+            extra-substituters = https://cachix.org https://cachix.org https://cachix.org
+            extra-trusted-public-keys = nixos-sheng.cachix.org-1:sZk2C+LKVnPSRyGGprFft8ZFXUF07Hr/XiQFOyOp+yY= nix-packages.cachix.org-1:Mx8MBa+WI8CVVfbGr2MArBvR6ZYkiuoRjmuwMR5nkAk= teerasak-sheng.cachix.org-1:F8BiPQb0d9fT5L/jBggq5s/wB0uSjp9TGQ0kYEdRV8s=
 
       - name: Restore Nix store cache
         uses: nix-community/cache-nix-action@v7
@@ -164,16 +164,16 @@ jobs:
           path: kernel-artifacts/
 
       - name: Publish kernel outputs to Cachix
-        if: github.repository == 'Murkiness4095/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: github.repository == 'teerasak/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           mapfile -t kernel_outputs < kernel-artifacts/kernel-outputs.txt
-          nix run --inputs-from . nixpkgs#cachix -- push nixos-sheng "${kernel_outputs[@]}"
+          nix run --inputs-from . nixpkgs#cachix -- push teerasak-sheng "${kernel_outputs[@]}"
 
       - name: Build Denial for the binary cache
-        if: github.repository == 'Murkiness4095/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: github.repository == 'teerasak/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: |
           set -euo pipefail
           mkdir -p denial-cache
@@ -181,13 +181,13 @@ jobs:
             -o result-denial-package --print-out-paths > denial-cache/denial-outputs.txt
 
       - name: Publish Denial outputs to Cachix
-        if: github.repository == 'Murkiness4095/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: github.repository == 'teerasak/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           mapfile -t denial_outputs < denial-cache/denial-outputs.txt
-          nix run --inputs-from . nixpkgs#cachix -- push nixos-sheng "${denial_outputs[@]}"
+          nix run --inputs-from . nixpkgs#cachix -- push teerasak-sheng "${denial_outputs[@]}"
 
       - name: Build and compare personal configuration templates
         run: |
@@ -215,58 +215,59 @@ jobs:
                    true" --no-write-lock-file --override-input nixos-sheng "git+file://$(pwd)"
             done
           done
+- name: Export system closure for installation without reflashing
+run: |
+set -euo pipefail
+mkdir -p system-artifacts
+nix path-info -r ./result-system > system-artifacts/store-paths.txt
+nix-store --export $(cat system-artifacts/store-paths.txt) | zstd -T0 -3 -o system-artifacts/sheng-system-closure.nar.zst
+readlink -f result-system > system-artifacts/system-path.txt
+readlink -f result-system/kernel > system-artifacts/kernel-path.txt
+readlink -f result-system/dtbs > system-artifacts/dtb-path.txt
+git rev-parse HEAD > system-artifacts/revision.txt
+cp flake.lock system-artifacts/flake.lock
+(cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
 
-      - name: Export system closure for installation without reflashing
-        run: |
-          set -euo pipefail
-          mkdir -p system-artifacts
-          nix path-info -r ./result-system > system-artifacts/store-paths.txt
-          nix-store --export $(cat system-artifacts/store-paths.txt) | zstd -T0 -3 -o system-artifacts/sheng-system-closure.nar.zst
-          readlink -f result-system > system-artifacts/system-path.txt
-          readlink -f result-system/kernel > system-artifacts/kernel-path.txt
-          readlink -f result-system/dtbs > system-artifacts/dtb-path.txt
-          git rev-parse HEAD > system-artifacts/revision.txt
-          cp flake.lock system-artifacts/flake.lock
-          (cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
+- name: Upload system closure
+uses: actions/upload-artifact@v4
+with:
+name: sheng-system-closure
+if-no-files-found: error
+path: system-artifacts/
 
-      - name: Upload system closure
-        uses: actions/upload-artifact@v4
-        with:
-          name: sheng-system-closure
-          if-no-files-found: error
-          path: system-artifacts/
+- name: Verify desktop image accounts and audio defaults
+run: nix eval --json --impure --expr 'import ./tests/desktop-images.nix { flake = builtins.getFlake ("git+file://" + toString ./.); }'
 
-      - name: Verify desktop image accounts and audio defaults
-        run: nix eval --json --impure --expr 'import ./tests/desktop-images.nix { flake = builtins.getFlake ("git+file://" + toString ./.); }'
+- name: Build and upload Denial desktop rootfs
+if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
+env:
+GAPPS: ${{ steps.selection.outputs.gapps }}
+run: |
+set -euo pipefail
+output=nixos-denial
+suffix=
+if [[ "$GAPPS" == true ]]; then
+output=nixos-denial-gapps
+suffix=-gapps
+fi
+nix build -L ".#$output" -o result-denial
+img=result-denial/sheng-rootfs.sparse.img
+test -f "$img"
+mkdir -p denial-artifacts
+cp result-uboot/boot.img denial-artifacts/sheng-boot.img
+nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
 
-      - name: Build and upload Denial desktop rootfs
-        if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
-        env:
-          GAPPS: ${{ steps.selection.outputs.gapps }}
-        run: |
-          set -euo pipefail
-          output=nixos-denial
-          suffix=
-          if [[ "$GAPPS" == true ]]; then
-            output=nixos-denial-gapps
-            suffix=-gapps
-          fi
-          nix build -L ".#$output" -o result-denial
-          img=result-denial/sheng-rootfs.sparse.img
-          test -f "$img"
-          mkdir -p denial-artifacts
-          cp result-uboot/boot.img denial-artifacts/sheng-boot.img
-          nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
-      - name: Upload Denial desktop flashable
-        if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
-        uses: actions/upload-artifact@v4
-        with:
-          name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
-          if-no-files-found: error
-          path: denial-artifacts/
-      - name: Save Nix store cache on failure
-        if: failure()
-        uses: nix-community/cache-nix-action/save@v7
-        with:
-          primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
-          gc-max-store-size-linux: 8G
+- name: Upload Denial desktop flashable
+if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
+uses: actions/upload-artifact@v4
+with:
+name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
+if-no-files-found: error
+path: denial-artifacts/
+
+- name: Save Nix store cache on failure
+if: failure()
+uses: nix-community/cache-nix-action/save@v7
+with:
+primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
+gc-max-store-size-linux: 8G
