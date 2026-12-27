@@ -217,9 +217,9 @@ jobs:
                    true" --no-write-lock-file --override-input nixos-sheng "git+file://$(pwd)"
             done
           done
-          
-- name: Export system closure for installation without reflashing
-run :|
+
+      - name: Export system closure for installation without reflashing
+        run: |
           set -euo pipefail
           mkdir -p system-artifacts
           nix path-info -r ./result-system > system-artifacts/store-paths.txt
@@ -230,49 +230,48 @@ run :|
           git rev-parse HEAD > system-artifacts/revision.txt
           cp flake.lock system-artifacts/flake.lock
           (cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
-         
 
+  
+      - name: Upload system closure
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-system-closure
+          if-no-files-found: error
+          path: system-artifacts/
+          
+      - name: Verify desktop image accounts and audio defaults
+        run: nix eval --json --impure --expr 'import ./tests/desktop-images.nix { flake = builtins.getFlake ("git+file://" + toString ./.); }'
 
-- name: Upload system closure
-uses: actions/upload-artifact@v4
-with:
-name: sheng-system-closure
-if-no-files-found: error
-path: system-artifacts/
+      - name: Build and upload Denial desktop rootfs
+        if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
+        env:
+        GAPPS: ${{ steps.selection.outputs.gapps }}
+        run: |
+         set -euo pipefail
+         output=nixos-denial
+         suffix=
+         if [[ "$GAPPS" == true ]]; then
+         output=nixos-denial-gapps
+         suffix=-gapps
+         fi
+         nix build -L ".#$output" -o result-denial
+         img=result-denial/sheng-rootfs.sparse.img
+         test -f "$img"
+         mkdir -p denial-artifacts
+         cp result-uboot/boot.img denial-artifacts/sheng-boot.img
+         nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
 
-- name: Verify desktop image accounts and audio defaults
-run: nix eval --json --impure --expr 'import ./tests/desktop-images.nix { flake = builtins.getFlake ("git+file://" + toString ./.); }'
+      - name: Upload Denial desktop flashable
+        if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
+        uses: actions/upload-artifact@v4
+        with:
+         name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
+       if-no-files-found: error
+       path: denial-artifacts/
 
-- name: Build and upload Denial desktop rootfs
-if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
-env:
-GAPPS: ${{ steps.selection.outputs.gapps }}
-run: |
-set -euo pipefail
-output=nixos-denial
-suffix=
-if [[ "$GAPPS" == true ]]; then
-output=nixos-denial-gapps
-suffix=-gapps
-fi
-nix build -L ".#$output" -o result-denial
-img=result-denial/sheng-rootfs.sparse.img
-test -f "$img"
-mkdir -p denial-artifacts
-cp result-uboot/boot.img denial-artifacts/sheng-boot.img
-nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
-
-- name: Upload Denial desktop flashable
-if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
-uses: actions/upload-artifact@v4
-with:
-name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
-if-no-files-found: error
-path: denial-artifacts/
-
-- name: Save Nix store cache on failure
-if: failure()
-uses: nix-community/cache-nix-action/save@v7
-with:
-primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
-gc-max-store-size-linux: 8G
+      - name: Save Nix store cache on failure
+        if: failure()
+        uses: nix-community/cache-nix-action/save@v7
+        with:
+        primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
+        gc-max-store-size-linux: 8G
