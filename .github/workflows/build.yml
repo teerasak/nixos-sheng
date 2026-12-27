@@ -217,18 +217,21 @@ jobs:
                    true" --no-write-lock-file --override-input nixos-sheng "git+file://$(pwd)"
             done
           done
+          
 - name: Export system closure for installation without reflashing
-run: |
-set -euo pipefail
-mkdir -p system-artifacts
-nix path-info -r ./result-system > system-artifacts/store-paths.txt
-nix-store --export $(cat system-artifacts/store-paths.txt) | zstd -T0 -3 -o system-artifacts/sheng-system-closure.nar.zst
-readlink -f result-system > system-artifacts/system-path.txt
-readlink -f result-system/kernel > system-artifacts/kernel-path.txt
-readlink -f result-system/dtbs > system-artifacts/dtb-path.txt
-git rev-parse HEAD > system-artifacts/revision.txt
-cp flake.lock system-artifacts/flake.lock
-(cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
+run :|
+          set -euo pipefail
+          mkdir -p system-artifacts
+          nix path-info -r ./result-system > system-artifacts/store-paths.txt
+          nix-store --export $(cat system-artifacts/store-paths.txt) | zstd -T0 -3 -o system-artifacts/sheng-system-closure.nar.zst
+          readlink -f result-system > system-artifacts/system-path.txt
+          readlink -f result-system/kernel > system-artifacts/kernel-path.txt
+          readlink -f result-system/dtbs > system-artifacts/dtb-path.txt
+          git rev-parse HEAD > system-artifacts/revision.txt
+          cp flake.lock system-artifacts/flake.lock
+          (cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
+         
+
 
 - name: Upload system closure
 uses: actions/upload-artifact@v4
