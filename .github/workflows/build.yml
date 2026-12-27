@@ -61,7 +61,7 @@ jobs:
             keep-env-derivations = true
             keep-outputs = true
             extra-substituters = https://cachix.org https://cachix.org https://cachix.org
-            extra-trusted-public-keys = nixos-sheng.cachix.org-1:sZk2C+LKVnPSRyGGprFft8ZFXUF07Hr/XiQFOyOp+yY= nix-packages.cachix.org-1:Mx8MBa+WI8CVVfbGr2MArBvR6ZYkiuoRjmuwMR5nkAk= teerasak-sheng.cachix.org-1:F8BiPQb0d9fT5L/jBggq5s/wB0uSjp9TGQ0kYEdRV8s=
+            extra-trusted-public-keys = teerasak-sheng.cachix.org-1:F8BiPQb0d9fT5L/jBggq5s/wB0uSjp9TGQ0kYEdRV8s= nixos-sheng.cachix.org-1:sZk2C+LKVnPSRyGGprFft8ZFXUF07Hr/XiQFOyOp+yY= nix-packages.cachix.org-1:Mx8MBa+WI8CVVfbGr2MArBvR6ZYkiuoRjmuwMR5nkAk=
 
       - name: Restore Nix store cache
         uses: nix-community/cache-nix-action@v7
@@ -98,8 +98,6 @@ jobs:
           done
 
       - name: Build the exported Denial apps package
-        # Personal configurations install this directly; the system builds
-        # below do not exercise it. Keep it in the required ARM64 job.
         run: nix build -L .#denial-apps -o result-denial-apps
 
       - name: Assert kernel version
@@ -140,7 +138,6 @@ jobs:
           done
           zstd -dc seed-kernel/sheng-kernel-closure.nar.zst | sudo "$(command -v nix-store)" --import > seed-kernel/imported-paths.txt
           nix path-info "${kernel_outputs[@]}" >/dev/null
-
       - name: Export kernel closure for device rebuilds
         run: |
           set -euo pipefail
@@ -189,8 +186,6 @@ jobs:
           mapfile -t denial_outputs < denial-cache/denial-outputs.txt
           nix run --inputs-from . nixpkgs#cachix -- push teerasak-sheng "${denial_outputs[@]}"
 
-  
-
       - name: Build and compare personal configuration templates
         run: |
           set -euo pipefail
@@ -218,6 +213,14 @@ jobs:
             done
           done
 
+      - name: Publish full system closure to Cachix
+        if: github.repository == 'teerasak/nixos-sheng' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          nix run --inputs-from . nixpkgs#cachix -- push teerasak-sheng ./result-system
+
       - name: Export system closure for installation without reflashing
         run: |
           set -euo pipefail
@@ -231,47 +234,46 @@ jobs:
           cp flake.lock system-artifacts/flake.lock
           (cd system-artifacts && sha256sum sheng-system-closure.nar.zst > SHA256SUMS)
 
-  
       - name: Upload system closure
         uses: actions/upload-artifact@v4
         with:
           name: sheng-system-closure
           if-no-files-found: error
           path: system-artifacts/
-          
+
       - name: Verify desktop image accounts and audio defaults
         run: nix eval --json --impure --expr 'import ./tests/desktop-images.nix { flake = builtins.getFlake ("git+file://" + toString ./.); }'
 
       - name: Build and upload Denial desktop rootfs
         if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
         env:
-        GAPPS: ${{ steps.selection.outputs.gapps }}
+          GAPPS: ${{ steps.selection.outputs.gapps }}
         run: |
-         set -euo pipefail
-         output=nixos-denial
-         suffix=
-         if [[ "$GAPPS" == true ]]; then
-         output=nixos-denial-gapps
-         suffix=-gapps
-         fi
-         nix build -L ".#$output" -o result-denial
-         img=result-denial/sheng-rootfs.sparse.img
-         test -f "$img"
-         mkdir -p denial-artifacts
-         cp result-uboot/boot.img denial-artifacts/sheng-boot.img
-         nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
+          set -euo pipefail
+          output=nixos-denial
+          suffix=
+          if [[ "$GAPPS" == true ]]; then
+            output=nixos-denial-gapps
+            suffix=-gapps
+          fi
+          nix build -L ".#$output" -o result-denial
+          img=result-denial/sheng-rootfs.sparse.img
+          test -f "$img"
+          mkdir -p denial-artifacts
+          cp result-uboot/boot.img denial-artifacts/sheng-boot.img
+          nix shell nixpkgs#zstd -c zstd -T0 --long=27 -3 -f "$img" -o "denial-artifacts/sheng-rootfs-denial$suffix.sparse.img.zst"
 
       - name: Upload Denial desktop flashable
         if: github.event_name == 'workflow_dispatch' && inputs.image == 'denial'
         uses: actions/upload-artifact@v4
         with:
-         name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
-       if-no-files-found: error
-       path: denial-artifacts/
+          name: sheng-denial${{ steps.selection.outputs.suffix }}-flashable
+          if-no-files-found: error
+          path: denial-artifacts/
 
       - name: Save Nix store cache on failure
         if: failure()
         uses: nix-community/cache-nix-action/save@v7
         with:
-        primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
-        gc-max-store-size-linux: 8G
+          primary-key: nix-aarch64-${{ runner.os }}-${{ hashFiles('flake.lock', '**/*.nix') }}
+          gc-max-store-size-linux: 8G
