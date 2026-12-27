@@ -60,7 +60,7 @@ jobs:
             experimental-features = nix-command flakes
             keep-env-derivations = true
             keep-outputs = true
-            extra-substituters = https://cachix.org https://cachix.org https://cachix.org
+            extra-substituters = https://teerasak-sheng.cachix.org https://nixos-sheng.cachix.org https://nix-packages.cachix.org
             extra-trusted-public-keys = teerasak-sheng.cachix.org-1:F8BiPQb0d9fT5L/jBggq5s/wB0uSjp9TGQ0kYEdRV8s= nixos-sheng.cachix.org-1:sZk2C+LKVnPSRyGGprFft8ZFXUF07Hr/XiQFOyOp+yY= nix-packages.cachix.org-1:Mx8MBa+WI8CVVfbGr2MArBvR6ZYkiuoRjmuwMR5nkAk=
 
       - name: Restore Nix store cache
